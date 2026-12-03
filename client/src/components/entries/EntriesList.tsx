@@ -2,7 +2,6 @@ import React, { useEffect, useRef } from 'react';
 import { useLocation } from 'react-router-dom';
 import {
   entriesUpdated,
-  updateEntriesCount,
   updateFavorite,
   updateRead,
   updateUnviewedCount,
@@ -10,18 +9,10 @@ import {
 } from '../../store/actions';
 import { useAppDispatch } from '../../store/hooks';
 import { useSelector } from 'react-redux';
-import {
-  allEntries,
-  Entry,
-  getFavorites,
-  getUnviewed,
-  readEntries,
-  setFavorite,
-  setRead,
-  setViewed,
-} from '../../data';
+import { Entry, setFavorite, setRead, setViewed } from '../../data';
 import { debounce, normalizePath } from '../../utils';
 import { State } from '../../store/reducers';
+import { loadEntries } from '../../store/entries';
 import { EntryItemRef } from './EntryItem';
 
 import './EntriesList.scss';
@@ -73,40 +64,6 @@ export function EntriesList(): React.JSX.Element {
     });
   };
 
-  const getEntries = (path: string) => {
-    if (!isInitialized) {
-      return;
-    }
-
-    if (path === '/') {
-      getUnviewed().then((response: Entry[]) => {
-        dispatch(entriesUpdated(response));
-        dispatch(updateUnviewedCount());
-      });
-    }
-
-    if (path === '/all') {
-      allEntries().then((response: Entry[]) => {
-        dispatch(entriesUpdated(response));
-        dispatch(updateEntriesCount());
-      });
-    }
-
-    if (path === '/read') {
-      readEntries().then((response: Entry[]) => {
-        dispatch(entriesUpdated(response));
-        dispatch(updateEntriesCount());
-      });
-    }
-
-    if (path === '/favorites') {
-      getFavorites().then((response: Entry[]) => {
-        dispatch(entriesUpdated(response));
-        dispatch(updateEntriesCount());
-      });
-    }
-  };
-
   useEffect(() => {
     if (!TAB_PATHS.includes(path)) {
       // Unknown route: drop the entries of the previous tab instead of
@@ -115,10 +72,14 @@ export function EntriesList(): React.JSX.Element {
       return;
     }
 
-    getEntries(path);
+    if (!isInitialized) {
+      return;
+    }
+
+    loadEntries(path, dispatch);
     // `isInitialized` is a dependency on purpose: on the very first render the
-    // feeds are usually not loaded yet, `getEntries` bails out early and the
-    // list would stay empty until the user switched tabs.
+    // feeds are usually not loaded yet, the list would stay empty until the
+    // user switched tabs.
   }, [path, isInitialized]);
 
   useEffect(() => {

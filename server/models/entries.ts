@@ -93,6 +93,21 @@ export async function setFavorite(
   return { id: entryId, isFavorite };
 }
 
+/**
+ * Deletes entries older than `date`, keeping the favorites.
+ *
+ * Shared by the startup cleanup and the feed synchronisation, so an update
+ * cannot resurrect posts that fell out of the retention window.
+ */
+export async function removeOlderThan(date: Date): Promise<number> {
+  const result = await run('DELETE FROM entries WHERE date < ? AND favorite = ?', [
+    date.toISOString(),
+    false,
+  ]);
+
+  return result.changes ?? 0;
+}
+
 export async function clear(days: unknown): Promise<ClearResult> {
   const keep = Number(days);
 
@@ -106,12 +121,7 @@ export async function clear(days: unknown): Promise<ClearResult> {
   date.setDate(date.getDate() - keep);
 
   // Old entries are removed unless the user marked them as favorite.
-  const result = await run('DELETE FROM entries WHERE date < ? AND favorite = ?', [
-    date.toISOString(),
-    false,
-  ]);
-
-  const removed = result.changes ?? 0;
+  const removed = await removeOlderThan(date);
 
   try {
     await run('VACUUM');

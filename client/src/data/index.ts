@@ -52,8 +52,10 @@ export interface Entry {
   isRead: boolean;
 }
 
-export async function update() {
-  const response = await fetch(`${config.urls.api}feeds/update`);
+export async function update(days: number) {
+  const response = await fetch(
+    `${config.urls.api}feeds/update?days=${encodeURIComponent(days)}`
+  );
   return response.json();
 }
 

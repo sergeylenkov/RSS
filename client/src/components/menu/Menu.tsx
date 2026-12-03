@@ -6,13 +6,9 @@ import { MenuButton } from './MenuButton';
 import { ReloadButton } from './ReloadButton';
 import { Bem } from '../../utils/bem';
 import { State } from '../../store/reducers';
-import { Entry, update } from '../../data';
-import {
-  entriesUpdateError,
-  entriesUpdated,
-  entriesUpdating,
-  updateUnviewedCount,
-} from '../../store/actions';
+import { update } from '../../data';
+import { entriesUpdateError, entriesUpdating } from '../../store/actions';
+import { loadEntries } from '../../store/entries';
 
 import './Menu.scss';
 
@@ -29,6 +25,7 @@ export function Menu(): React.JSX.Element {
   const unviewedCount = useSelector<State, number>(
     (state) => state.unviewedCount
   );
+  const keepDays = useSelector<State, number>((state) => state.keepDays);
   const entriesCount = useSelector<State, number>(
     (state) => state.allEntriesCount
   );
@@ -42,19 +39,12 @@ export function Menu(): React.JSX.Element {
   const onUpdate = useCallback(() => {
     dispatch(entriesUpdating(true));
 
-    update()
-      .then((entries: Entry[]) => {
-        const unviewed = entries.filter((entry: Entry) => {
-          return !entry.isViewed;
-        });
-
-        dispatch(entriesUpdated(unviewed));
-        dispatch(updateUnviewedCount());
-      })
+    update(keepDays)
+      .then(() => loadEntries(pathname, dispatch))
       .catch(() => {
         dispatch(entriesUpdateError());
       });
-  }, []);
+  }, [keepDays, pathname]);
 
   return (
     <div className={block.toString()}>

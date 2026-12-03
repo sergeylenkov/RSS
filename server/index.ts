@@ -3,6 +3,7 @@ import bodyParser from 'body-parser';
 import feeds from './routes/feeds';
 import entries from './routes/entries';
 import settings from './settings';
+import { databaseReady } from './db';
 import { log } from './utils';
 
 export function createApp(): Express {
@@ -31,10 +32,19 @@ const app = createApp();
 // Only a direct `tsx index.ts` run opens a port. When the module is imported
 // (tests, supertest) the app is handed over as is, so nothing is listening.
 if (require.main === module) {
-  app.listen(settings.port);
+  databaseReady
+    .then(() => {
+      app.listen(settings.port);
 
-  log('App is listening on port ' + settings.port);
-  log(`App settings: port=${settings.port}, db=${settings.db}, debug=${settings.debug} `);
+      log('App is listening on port ' + settings.port);
+      log(
+        `App settings: port=${settings.port}, db=${settings.db}, debug=${settings.debug} `
+      );
+    })
+    .catch((error: unknown) => {
+      console.error('Database initialisation failed:', error);
+      process.exit(1);
+    });
 }
 
 export default app;

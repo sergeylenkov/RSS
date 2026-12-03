@@ -124,12 +124,8 @@ async function withFeed(
 }
 
 before(async () => {
-  await run(
-    'CREATE TABLE IF NOT EXISTS feeds (id INTEGER PRIMARY KEY AUTOINCREMENT, rss TEXT UNIQUE, link TEXT, title TEXT, description TEXT, image TEXT, active INTEGER, status INTEGER, last_update TEXT, deleted INTEGER)'
-  );
-  await run(
-    'CREATE TABLE IF NOT EXISTS entries (id INTEGER PRIMARY KEY AUTOINCREMENT, feed_id INTEGER, guid TEXT, link TEXT, title TEXT, description TEXT, read INTEGER, viewed INTEGER, favorite INTEGER, date TEXT)'
-  );
+  // The tables are created by `db.ts` itself; this insert also proves that the
+  // schema is ready before the first query runs.
   await run(
     'INSERT INTO feeds (rss, link, title, description, image, active, status, last_update, deleted) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
     [
@@ -144,6 +140,19 @@ before(async () => {
       0,
     ]
   );
+});
+
+describe('database', () => {
+  it('creates the schema automatically', async () => {
+    const tables = await all<{ name: string }>(
+      "SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('feeds', 'entries') ORDER BY name"
+    );
+
+    assert.deepStrictEqual(
+      tables.map((row) => row.name),
+      ['entries', 'feeds']
+    );
+  });
 });
 
 after(() => {
@@ -354,6 +363,82 @@ describe('GET /feeds/update', () => {
       );
 
       assert.deepStrictEqual(titles, ['Fresh']);
+    });
+  });
+
+  it('skips items outside the retention window', async () => {
+    await run('DELETE FROM entries');
+
+    const old = {
+      ...FEED_ITEMS[0],
+      guid: 'outside-window',
+      isoDate: '2001-01-01T00:00:00.000Z',
+    };
+    const fresh = {
+      ...FEED_ITEMS[1],
+      guid: 'inside-window',
+      isoDate: new Date().toISOString(),
+    };
+
+    await withFeed({ title: 'Quiet', items: [old, fresh] }, async () => {
+      const res = await request(app).get('/feeds/update?days=30').expect(200);
+
+      assert.deepStrictEqual(
+        res.body.map((entry: EntryRow) => entry.guid),
+        ['inside-window']
+      );
+    });
+
+    const rows = await all<EntryRow>('SELECT guid FROM entries');
+
+    assert.deepStrictEqual(
+      rows.map((row) => row.guid),
+      ['inside-window']
+    );
+  });
+
+  it('removes stored entries outside the retention window, keeping favorites', async () => {
+    await run('DELETE FROM entries');
+
+    const old = '2001-01-01T00:00:00.000Z';
+
+    await addEntry({ title: 'old', date: old });
+    await addEntry({ title: 'old favorite', date: old, favorite: 1 });
+
+    await withFeed({ title: 'Quiet', items: [] }, async () => {
+      await request(app).get('/feeds/update?days=30').expect(200);
+    });
+
+    const titles = (await all<{ title: string }>('SELECT title FROM entries'))
+      .map((row) => row.title)
+      .sort();
+
+    assert.deepStrictEqual(titles, ['old favorite']);
+  });
+
+  it('returns the entries sorted by date', async () => {
+    await run('DELETE FROM entries');
+
+    const items = [
+      {
+        ...FEED_ITEMS[0],
+        guid: 'older',
+        isoDate: '2001-01-01T00:00:00.000Z',
+      },
+      {
+        ...FEED_ITEMS[1],
+        guid: 'newer',
+        isoDate: '2001-02-01T00:00:00.000Z',
+      },
+    ];
+
+    await withFeed({ title: 'Quiet', items }, async () => {
+      const res = await request(app).get('/feeds/update').expect(200);
+
+      assert.deepStrictEqual(
+        res.body.map((entry: EntryRow) => entry.guid),
+        ['newer', 'older']
+      );
     });
   });
 

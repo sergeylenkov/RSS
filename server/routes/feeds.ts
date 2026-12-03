@@ -13,9 +13,11 @@ router.get('/', (req: Request, res: Response) => {
 });
 
 router.get('/update', (req: Request, res: Response) => {
-  log('GET feeds /update');
+  const days = typeof req.query.days === 'string' ? req.query.days : undefined;
 
-  handle(res, () => feeds.update());
+  log('GET feeds /update', days);
+
+  handle(res, () => feeds.update(days));
 });
 
 /**

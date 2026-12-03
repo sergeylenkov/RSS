@@ -1,6 +1,7 @@
 import Parser from 'rss-parser';
 import { all, get, run, ExistingEntryRow, FeedRow } from '../db';
 import { log } from '../utils';
+import { removeOlderThan } from './entries';
 import {
   DeleteResult,
   Entry,
@@ -119,15 +120,45 @@ export async function getIcon(url: string): Promise<IconData> {
   return { data, contentType: contentType || 'application/octet-stream' };
 }
 
-export async function update(): Promise<Entry[]> {
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * Retention window sent by the client as `?days=`.
+ *
+ * A missing or malformed value disables the filter, which keeps the original
+ * `/feeds/update` contract for callers that do not know about retention.
+ */
+function retentionCutoff(days: unknown): Date | undefined {
+  if (days === undefined || days === null || days === '') {
+    return undefined;
+  }
+
+  const keep = Number(days);
+
+  if (!Number.isInteger(keep) || keep < 0) {
+    return undefined;
+  }
+
+  return new Date(Date.now() - keep * DAY_MS);
+}
+
+export async function update(days?: unknown): Promise<Entry[]> {
+  const cutoff = retentionCutoff(days);
   const data = await getFeeds();
   const rss = data.filter((item) => item.deleted === false);
+
+  // Remove entries that are already stored but fell out of the retention
+  // window. Otherwise a refresh would not show them, but the next tab switch
+  // (which reads the database directly) would.
+  if (cutoff) {
+    await removeOlderThan(cutoff);
+  }
 
   let items: Entry[] = [];
 
   const promises = rss.map(async (feed) => {
     try {
-      const entries = await updateFeed(feed);
+      const entries = await updateFeed(feed, cutoff);
       items = items.concat(entries);
     } catch (error) {
       log('Update feed error: ', error);
@@ -136,7 +167,10 @@ export async function update(): Promise<Entry[]> {
 
   await Promise.all(promises);
 
-  return items;
+  // Feeds are downloaded concurrently, so the order above is the order in
+  // which they happened to finish. The client renders this array as is, so it
+  // has to be chronological rather than "whichever feed answered first".
+  return items.sort((a, b) => b.date.localeCompare(a.date));
 }
 
 export function add(feed: string): Promise<Feed> {
@@ -215,7 +249,7 @@ async function addFeed(link: string): Promise<Feed> {
   return feed;
 }
 
-async function updateFeed(feed: Feed): Promise<Entry[]> {
+async function updateFeed(feed: Feed, cutoff?: Date): Promise<Entry[]> {
   const parser = new Parser();
 
   log('Update feed', feed.rss);
@@ -263,8 +297,11 @@ async function updateFeed(feed: Feed): Promise<Entry[]> {
       return;
     }
 
-    const entry = await addEntry(newEntry);
-    items.push(entry);
+    const entry = await addEntry(newEntry, cutoff);
+
+    if (entry) {
+      items.push(entry);
+    }
   });
 
   try {
@@ -302,7 +339,10 @@ function toDate(value: string | undefined): Date {
   return Number.isNaN(date.getTime()) ? new Date() : date;
 }
 
-async function addEntry(entry: ParsedEntry): Promise<Entry> {
+async function addEntry(
+  entry: ParsedEntry,
+  cutoff?: Date
+): Promise<Entry | null> {
   const date = entry.date.toISOString();
 
   const row = await get<ExistingEntryRow>(
@@ -333,6 +373,13 @@ async function addEntry(entry: ParsedEntry): Promise<Entry> {
       isViewed: Boolean(row.viewed),
       isFavorite: Boolean(row.favorite),
     };
+  }
+
+  // A first sync imports the feed archive. Without this guard every refresh
+  // would re-insert the posts older than the retention window and show them
+  // as fresh again.
+  if (cutoff && entry.date.getTime() < cutoff.getTime()) {
+    return null;
   }
 
   const result = await run(
